@@ -1,0 +1,66 @@
+{{define "content"}}
+{{with .D}}
+<h1>{{t "bc.title"}}</h1>
+<p class="sub">{{t "bc.intro"}}</p>
+{{if not .Available}}
+<section class="card"><p class="muted">{{t "bc.unavailable"}}</p></section>
+{{else}}
+{{range .Recent}}<p class="flash" role="status">{{t "bc.finished_note" .ID .Sent (add .Failed .Unknown)}} <a href="/admin/broadcasts/{{.ID}}">→</a></p>{{end}}
+
+<section class="card">
+  <div class="c-head">
+    <div class="tools">
+      {{if .Enabled}}<span class="pill ok">{{t "bc.sending_on"}}</span>{{else}}<span class="pill warn">{{t "bc.sending_off"}}</span>{{end}}
+      {{if .CanEdit}}
+      <form method="post" action="/admin/broadcasts/enable">
+        <input type="hidden" name="csrf" value="{{$.Staff.CSRF}}"><input type="hidden" name="return" value="{{.Self}}">
+        <input type="hidden" name="on" value="{{if .Enabled}}0{{else}}1{{end}}">
+        <button class="btn small">{{if .Enabled}}{{t "bc.turn_off"}}{{else}}{{t "bc.turn_on"}}{{end}}</button>
+      </form>
+      {{end}}
+    </div>
+    {{if .CanEdit}}<a class="btn primary" href="/admin/broadcasts/new">{{t "bc.new"}}</a>{{else}}<span class="muted">{{t "bc.read_only"}}</span>{{end}}
+  </div>
+</section>
+
+<section class="card">
+  <form method="get" action="/admin/broadcasts" class="filters">
+    <label class="field">{{t "bc.since"}} <input type="date" name="from" value="{{.From}}"></label>
+    <label class="field">{{t "bc.until"}} <input type="date" name="to" value="{{.To}}"></label>
+    <button class="btn">{{t "bc.show"}}</button>
+    {{if or .From .To}}<a class="btn" href="/admin/broadcasts">{{t "bc.reset"}}</a>{{end}}
+  </form>
+  {{if .Rows}}
+  <div class="table-wrap">
+  <table class="list">
+    <thead><tr>
+      <th><span class="th">#</span></th><th><span class="th">{{t "c.when"}}</span></th><th><span class="th">{{t "bc.col_audience"}}</span></th>
+      <th><span class="th">{{t "bc.col_status"}}</span></th><th><span class="th">{{t "bc.col_result"}}</span></th><th><span class="th">{{t "bc.col_by"}}</span></th>
+    </tr></thead>
+    <tbody>
+    {{range .Rows}}
+    <tr>
+      <td><a href="/admin/broadcasts/{{.ID}}">{{.ID}}</a></td>
+      <td>{{dt .CreatedAt}}</td>
+      <td>{{.Label}}{{if .ParentID}} <span class="muted">· {{t "bc.repeat_of" .ParentID}}</span>{{end}}</td>
+      <td><span class="pill {{.Pill}}">{{t (print "bc.st." .Status)}}</span>{{if .Position}} <span class="muted">{{t "bc.queue_pos" .Position}}</span>{{end}}</td>
+      <td>{{t "bc.of" .Sent .Total}}{{if add .Failed .Unknown}} <span class="muted">· {{t "bc.count_failed"}}: {{add .Failed .Unknown}}</span>{{end}}</td>
+      <td>{{.CreatedBy}}</td>
+    </tr>
+    {{end}}
+    </tbody>
+  </table>
+  </div>
+  {{template "pager" .Pager}}
+  {{else}}<p class="muted">{{t "bc.none"}}</p>{{end}}
+</section>
+
+{{if and .CanEdit .Rows}}
+<form method="post" action="/admin/broadcasts/delete-all" data-confirm="{{t "bc.delete_all_q"}}">
+  <input type="hidden" name="csrf" value="{{$.Staff.CSRF}}"><input type="hidden" name="return" value="{{.Self}}">
+  <button class="btn danger small">{{t "bc.delete_all"}}</button>
+</form>
+{{end}}
+{{end}}
+{{end}}
+{{end}}

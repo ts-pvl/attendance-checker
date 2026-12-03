@@ -287,6 +287,8 @@ CREATE TABLE platform_user_events (
 );
 CREATE INDEX platform_user_events_event ON platform_user_events(event_id);
 `,
+	// 4: Telegram broadcasts (internal/broadcast); only new tables.
+	schemaBroadcast,
 }
 
 func (db *DB) migrate(ctx context.Context) error {

@@ -324,3 +324,25 @@ button.btn[disabled] { opacity: .5; cursor: default; }
 /* ---- Students: search, filters, export ---- */
 .filters input[type=search] { width: 220px; }
 @media (max-width: 640px) { .filters input[type=search] { width: 150px; } }
+
+/* Broadcasts (internal/web/broadcasts.go) */
+.bc-form textarea { width: 100%; min-width: 280px; max-width: 760px; font: inherit; font-size: 13px; padding: 8px 10px; background: var(--panel-2); color: var(--text); border: 1px solid var(--line); border-radius: 8px; }
+.bc-form select, .bc-form input[type=search] { font: inherit; font-size: 12px; padding: 5px 8px; background: var(--panel-2); color: var(--text); border: 1px solid var(--line); border-radius: 8px; }
+.bc-wide { width: 100%; }
+.bc-aud { border: 1px solid var(--line); border-radius: 8px; padding: 8px 12px 10px; margin: 0; display: flex; flex-direction: column; gap: 6px; align-items: flex-start; }
+.bc-aud legend { font-size: 11px; color: var(--muted); padding: 0 4px; }
+.bc-opt { flex-direction: row !important; align-items: center; gap: 6px !important; font-size: 13px !important; color: var(--text) !important; }
+.bc-sub { margin: 0 0 4px 22px; display: flex; flex-direction: column; gap: 6px; }
+.bc-sub[hidden] { display: none; }
+.bc-students { display: flex; flex-direction: column; gap: 3px; max-height: 220px; overflow: auto; }
+.bc-student { flex-direction: row !important; align-items: center; gap: 6px !important; font-size: 13px !important; color: var(--text) !important; }
+.bc-preview { white-space: pre-wrap; overflow-wrap: anywhere; background: var(--panel-2); border: 1px solid var(--line); border-radius: 10px; padding: 10px 14px; max-width: 460px; font-size: 14px; line-height: 1.4; margin: 0 0 10px; }
+.bc-preview a { color: var(--accent); }
+.bc-preview code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 13px; background: var(--line); border-radius: 4px; padding: 0 3px; }
+.bc-counts { display: grid; grid-template-columns: repeat(auto-fit, minmax(110px, 1fr)); gap: 10px; margin: 10px 0 4px; }
+.bc-counts div { background: var(--panel-2); border: 1px solid var(--line); border-radius: 8px; padding: 8px 12px; display: flex; flex-direction: column; }
+.bc-counts b { font-size: 20px; }
+.bc-counts span { font-size: 11px; color: var(--muted); }
+.bc-summary { margin: 8px 0 0; font-weight: 600; }
+.bc-why summary { cursor: pointer; list-style: none; }
+.bc-why p { margin: 4px 0 0; font-size: 12px; max-width: 420px; }

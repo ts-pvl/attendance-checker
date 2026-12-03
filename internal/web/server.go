@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"attendance/internal/bot"
+	"attendance/internal/broadcast"
 	"attendance/internal/config"
 	"attendance/internal/core"
 	"attendance/internal/hours"
@@ -46,6 +47,8 @@ type Server struct {
 	Now     func() time.Time
 	// Platform syncs with the learning platform; nil in tests that do not need it.
 	Platform *platform.Syncer
+	// Broadcast sends mass messages through the bot; nil when the bot is off.
+	Broadcast *broadcast.Service
 
 	pages  map[string]*pageTemplate
 	logins *loginLimiter
@@ -99,6 +102,8 @@ func (s *Server) Handler() (http.Handler, error) {
 	mux.Handle("GET /admin/help", s.staff(s.handleHelp))
 	mux.Handle("GET /admin/platform", s.staff(s.handlePlatform))
 	mux.Handle("GET /admin/journal", s.admin(s.handleJournal))
+
+	s.broadcastRoutes(mux)
 
 	// Addresses of the earlier two-interface admin, for old bookmarks.
 	mux.Handle("GET /admin/new/{rest...}", s.staff(handleOldNewUI))

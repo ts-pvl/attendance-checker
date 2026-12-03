@@ -1,0 +1,112 @@
+{{define "content"}}
+{{with .D}}
+<p><a href="/admin/broadcasts">{{t "bc.back"}}</a></p>
+<h1>{{t "bc.card" .ID}}</h1>
+<p class="sub">{{t "bc.created" (dt .CreatedAt) .CreatedBy}} · {{.Label}}
+  {{if .Parent}} · {{t "bc.original"}} <a href="/admin/broadcasts/{{.Parent.ID}}">#{{.Parent.ID}}</a>{{else if .OrigGone}} · {{t "bc.original_gone"}}{{end}}</p>
+
+<section class="card">
+  <h2>{{t "bc.message"}}</h2>
+  <div class="bc-preview">{{.Preview}}</div>
+</section>
+
+{{template "progress" $}}
+
+{{if .Children}}
+<section class="card">
+  <h2>{{t "bc.history"}}</h2>
+  <div class="table-wrap">
+  <table class="list">
+    <tbody>
+    {{range .Children}}
+    <tr><td><a href="/admin/broadcasts/{{.ID}}">#{{.ID}}</a></td><td>{{dt .CreatedAt}}</td>
+      <td><span class="pill {{.Pill}}">{{t (print "bc.st." .Status)}}</span></td><td>{{t "bc.of" .Sent .Total}}</td></tr>
+    {{end}}
+    </tbody>
+  </table>
+  </div>
+</section>
+{{end}}
+{{end}}
+{{end}}
+
+{{/* Everything that changes while a broadcast is sent: the page asks for it again every 2 seconds until it is finished. */}}
+{{define "progress"}}
+{{with .D}}
+<div id="bc-progress" {{if .Active}}hx-get="{{.Progress}}" hx-trigger="every 2s" hx-swap="outerHTML"{{end}}>
+<section class="card">
+  <div class="c-head">
+    <div class="tools">
+      <span class="pill {{.Pill}}">{{t (print "bc.st." .Status)}}</span>
+      {{if .Position}}<span class="muted">{{t "bc.queue_pos" .Position}}</span>{{end}}
+    </div>
+    <div class="tools">
+      {{if .CanRepeat}}<a class="btn" href="/admin/broadcasts/{{.ID}}/retry">{{t "bc.retry_btn"}}</a>{{end}}
+      {{if .CanCancel}}
+      <form method="post" action="/admin/broadcasts/{{.ID}}/cancel" data-confirm="{{t "bc.cancel_q"}}">
+        <input type="hidden" name="csrf" value="{{$.Staff.CSRF}}"><input type="hidden" name="return" value="/admin/broadcasts/{{.ID}}">
+        <button class="btn danger">{{t "bc.cancel_btn"}}</button>
+      </form>
+      {{end}}
+      {{if .CanDelete}}
+      <form method="post" action="/admin/broadcasts/{{.ID}}/delete">
+        <input type="hidden" name="csrf" value="{{$.Staff.CSRF}}">
+        <button class="btn danger">{{t "bc.delete_btn"}}</button>
+      </form>
+      {{end}}
+    </div>
+  </div>
+  <div class="bc-counts">
+    <div><b>{{.Total}}</b><span>{{t "bc.count_total"}}</span></div>
+    <div><b>{{.Sent}}</b><span>{{t "bc.count_sent"}}</span></div>
+    <div><b>{{.Failed}}</b><span>{{t "bc.count_failed"}}</span></div>
+    <div><b>{{.Unknown}}</b><span>{{t "bc.count_unknown"}}</span></div>
+    <div><b>{{.Cancelled}}</b><span>{{t "bc.count_cancelled"}}</span></div>
+    <div><b>{{add .Queued .Sending}}</b><span>{{t "bc.count_waiting"}}</span></div>
+  </div>
+  {{if not .Active}}<p class="bc-summary" role="status">{{t "bc.summary" .Sent .Failed .Unknown .Cancelled}}</p>{{end}}
+  {{if .StopMarkup}}<p class="flash err">{{t "bc.stopped_markup"}}</p>{{end}}
+</section>
+
+<section class="card">
+  <div class="c-head">
+    <h2>{{t "bc.recipients"}}</h2>
+    <form method="get" action="/admin/broadcasts/{{.ID}}" class="tools" data-autosubmit>
+      <select name="rs" aria-label="{{t "bc.col_status"}}">
+        <option value="">{{t "bc.filter_all"}}</option>
+        <option value="sent" {{if eq .Filter "sent"}}selected{{end}}>{{t "bc.rs.sent"}}</option>
+        <option value="failed" {{if eq .Filter "failed"}}selected{{end}}>{{t "bc.rs.failed"}}</option>
+        <option value="unknown" {{if eq .Filter "unknown"}}selected{{end}}>{{t "bc.rs.unknown"}}</option>
+        <option value="cancelled" {{if eq .Filter "cancelled"}}selected{{end}}>{{t "bc.rs.cancelled"}}</option>
+        <option value="queued" {{if eq .Filter "queued"}}selected{{end}}>{{t "bc.rs.queued"}}</option>
+      </select>
+      <noscript><button class="btn">{{t "bc.show"}}</button></noscript>
+    </form>
+  </div>
+  {{if .Rows}}
+  <div class="table-wrap">
+  <table class="list">
+    <thead><tr><th><span class="th">{{t "c.name"}}</span></th><th><span class="th">{{t "c.group"}}</span></th><th><span class="th">{{t "bc.col_status"}}</span></th><th><span class="th">{{t "bc.attempts"}}</span></th></tr></thead>
+    <tbody>
+    {{range .Rows}}
+    <tr>
+      <td><a href="/admin/students/{{.StudentID}}">{{.Name}}</a></td>
+      <td>{{.Group}}</td>
+      <td>
+        {{if .Reason}}
+        <details class="bc-why"><summary><span class="pill {{if eq .Status "failed"}}err{{else if eq .Status "unknown"}}warn{{end}}">{{t (print "bc.rs." .Status)}}</span></summary>
+          <p class="muted">{{t (print "bc.reason." .Reason)}}</p></details>
+        {{else}}<span class="pill {{if eq .Status "sent"}}ok{{end}}">{{t (print "bc.rs." .Status)}}</span>{{end}}
+      </td>
+      <td>{{.Attempts}}</td>
+    </tr>
+    {{end}}
+    </tbody>
+  </table>
+  </div>
+  {{template "pager" .Pager}}
+  {{else}}<p class="muted">{{t "c.none"}}</p>{{end}}
+</section>
+</div>
+{{end}}
+{{end}}

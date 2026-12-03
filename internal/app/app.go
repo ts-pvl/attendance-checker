@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"attendance/internal/bot"
+	"attendance/internal/broadcast"
 	"attendance/internal/config"
 	"attendance/internal/core"
 	"attendance/internal/hours"
@@ -40,6 +41,9 @@ type App struct {
 	Platform *platform.Syncer
 	Log      *slog.Logger
 	Now      func() time.Time
+
+	// Broadcast is nil without a bot token.
+	Broadcast *broadcast.Service
 }
 
 // LoadTokenSecret reads the QR token HMAC key, creating it on first start.
@@ -113,6 +117,7 @@ func New(ctx context.Context, cfg *config.Config, opts Options, log *slog.Logger
 			}
 			api := bot.NewAPI(botToken)
 			a.Bot = bot.New(api, db, checkin, calc, cfg.Lang, log.With("part", "bot"))
+			a.Broadcast = broadcast.New(db, api, log.With("part", "broadcast"))
 			go a.checkBotIdentity(ctx, api)
 		}
 	}
@@ -120,6 +125,7 @@ func New(ctx context.Context, cfg *config.Config, opts Options, log *slog.Logger
 	a.Web = &web.Server{
 		Cfg: cfg, DB: db, Engine: engine, Checkin: checkin, Hosts: hosts, Board: board, Bot: a.Bot,
 		Calc: calc, HostKey: hostKey, Log: log.With("part", "web"), Now: time.Now, Platform: a.Platform,
+		Broadcast: a.Broadcast,
 	}
 	return a, nil
 }
@@ -175,6 +181,9 @@ func (a *App) Run(ctx context.Context) error {
 	}()
 	if a.Bot != nil {
 		go a.Bot.Run(ctx)
+	}
+	if a.Broadcast != nil {
+		go a.Broadcast.Run(ctx)
 	}
 	go a.jobs(ctx)
 	select {
