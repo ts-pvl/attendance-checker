@@ -63,3 +63,32 @@ CREATE TABLE broadcast_delivered (
   PRIMARY KEY (root_id, student_id)
 );
 `
+
+// schemaBroadcastGroups is migration 5: groups made of chosen students, and
+// the two columns a broadcast keeps about them. It only adds: the CHECK on
+// broadcasts.audience_kind is left alone (a list of students, saved or not,
+// is stored as kind "student" with the ids in audience_arg).
+const schemaBroadcastGroups = `
+CREATE TABLE broadcast_groups (
+  id         INTEGER PRIMARY KEY,
+  name       TEXT    NOT NULL,
+  created_at INTEGER NOT NULL,
+  created_by TEXT    NOT NULL,
+  updated_at INTEGER NOT NULL
+);
+CREATE UNIQUE INDEX broadcast_groups_name ON broadcast_groups(lower(name));
+
+CREATE TABLE broadcast_group_members (
+  group_id   INTEGER NOT NULL REFERENCES broadcast_groups(id) ON DELETE CASCADE,
+  student_id INTEGER NOT NULL REFERENCES students(id),
+  PRIMARY KEY (group_id, student_id)
+);
+CREATE INDEX broadcast_group_members_student ON broadcast_group_members(student_id);
+
+-- The group a broadcast was sent to, if it was a saved one. group_name keeps
+-- the name as it was, so the history still reads right after a rename or a
+-- delete (then group_id becomes NULL).
+ALTER TABLE broadcasts ADD COLUMN group_id INTEGER REFERENCES broadcast_groups(id) ON DELETE SET NULL;
+ALTER TABLE broadcasts ADD COLUMN group_name TEXT NOT NULL DEFAULT '';
+CREATE INDEX broadcasts_group ON broadcasts(group_id);
+`

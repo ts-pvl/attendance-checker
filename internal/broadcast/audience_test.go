@@ -110,18 +110,4 @@ func TestAudienceChoices(t *testing.T) {
 		t.Errorf("counts %+v, want active 3, left 2, all 5", counts)
 	}
 
-	// Student search: every word of the query is part of the name; only
-	// students with Telegram are offered. "ali" finds Alice; "dave" nobody.
-	for q, want := range map[string][]int64{"ali": {1}, "ALICE": {1}, "dave": nil, "": {1, 2, 3, 6, 7}, "r": {3, 6, 7}} {
-		got, err := SearchStudents(ctx, db, q, 20)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if !sameIDs(ids(got), want) {
-			t.Errorf("search %q: %v, want %v", q, ids(got), want)
-		}
-	}
-	if got, _ := SearchStudents(ctx, db, "", 2); len(got) != 2 {
-		t.Errorf("limit: %d", len(got))
-	}
 }

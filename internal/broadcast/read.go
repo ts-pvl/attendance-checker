@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"strings"
 	"time"
 
 	"attendance/internal/store"
@@ -26,6 +27,8 @@ type Broadcast struct {
 	StartedAt       time.Time
 	FinishedAt      time.Time
 	StopReason      string
+	GroupID         int64  // the saved group it went to; 0 if none, or if the group was deleted since
+	GroupName       string // the name the group had then; "" for a list that was not saved
 }
 
 // Counters count the recipients by what happened to them.
@@ -45,22 +48,26 @@ type Detail struct {
 }
 
 const broadcastCols = `id, created_at, created_by, format, text_src, text_html, audience_kind, audience_arg, status,
-	cancel_requested, parent_id, root_id, total, started_at, finished_at, stop_reason`
+	cancel_requested, parent_id, root_id, total, started_at, finished_at, stop_reason, group_id, group_name`
 
 type scanner interface{ Scan(...any) error }
 
 func scanBroadcast(sc scanner) (Broadcast, error) {
 	var b Broadcast
 	var created int64
-	var parent, started, finished sql.NullInt64
+	var parent, started, finished, group sql.NullInt64
 	var format, kind string
 	err := sc.Scan(&b.ID, &created, &b.CreatedBy, &format, &b.TextSrc, &b.TextHTML, &kind, &b.Audience.Arg, &b.Status,
-		&b.CancelRequested, &parent, &b.RootID, &b.Planned, &started, &finished, &b.StopReason)
+		&b.CancelRequested, &parent, &b.RootID, &b.Planned, &started, &finished, &b.StopReason, &group, &b.GroupName)
 	if err != nil {
 		return b, err
 	}
 	b.CreatedAt, b.Format, b.Audience.Kind = store.FromMs(created), Format(format), Kind(kind)
-	b.ParentID = parent.Int64
+	b.ParentID, b.GroupID = parent.Int64, group.Int64
+	// Several students, chosen by hand or saved as a group, are stored as "student".
+	if b.Audience.Kind == KindStudent && (b.GroupName != "" || strings.Contains(b.Audience.Arg, ",")) {
+		b.Audience.Kind = KindPicked
+	}
 	if started.Valid {
 		b.StartedAt = store.FromMs(started.Int64)
 	}
@@ -108,23 +115,119 @@ func (s *Service) Get(ctx context.Context, id int64) (Detail, error) {
 	return s.detail(ctx, b)
 }
 
-// ListFilter selects a period (From inclusive, To exclusive; zero = open) and a page.
+// ListFilter selects a period (From inclusive, To exclusive; zero = open),
+// what the history shows and a page. Every field left empty selects everything.
 type ListFilter struct {
 	From, To      time.Time
+	Statuses      []string // any of these statuses
+	Kind          Kind     // one kind of audience
+	Group         string   // broadcasts to exactly this group of the school (implies Kind group)
+	CustomGroup   int64    // broadcasts to this saved group of chosen students
+	By            string   // the staff member who created them
+	Query         string   // a piece of the text, any case
 	Limit, Offset int
+}
+
+// likeEscape makes text safe to put between % signs in a LIKE pattern.
+func likeEscape(q string) string {
+	return strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`).Replace(q)
 }
 
 func (f ListFilter) where() (string, []any) {
 	w, args := " WHERE 1=1", []any(nil)
 	if !f.From.IsZero() {
-		w += " AND created_at >= ?"
+		w += " AND broadcasts.created_at >= ?"
 		args = append(args, store.Ms(f.From))
 	}
 	if !f.To.IsZero() {
-		w += " AND created_at < ?"
+		w += " AND broadcasts.created_at < ?"
 		args = append(args, store.Ms(f.To))
 	}
+	if len(f.Statuses) > 0 {
+		w += " AND broadcasts.status IN (?" + strings.Repeat(",?", len(f.Statuses)-1) + ")"
+		for _, st := range f.Statuses {
+			args = append(args, st)
+		}
+	}
+	switch {
+	case f.CustomGroup != 0:
+		w += " AND broadcasts.group_id = ?"
+		args = append(args, f.CustomGroup)
+	case f.Group != "":
+		w += " AND broadcasts.audience_kind = 'group' AND broadcasts.audience_arg = ?"
+		args = append(args, f.Group)
+	case f.Kind == KindPicked: // chosen by hand and not saved (one student is such a list too)
+		w += " AND broadcasts.audience_kind = 'student' AND broadcasts.group_name = ''"
+	case f.Kind == KindCustom: // any saved group, even one deleted since
+		w += " AND broadcasts.group_name <> ''"
+	case f.Kind != "":
+		w += " AND broadcasts.audience_kind = ?"
+		args = append(args, string(f.Kind))
+	}
+	if f.By != "" {
+		w += " AND broadcasts.created_by = ?"
+		args = append(args, f.By)
+	}
+	if f.Query != "" {
+		w += ` AND broadcasts.text_src LIKE ? ESCAPE '\'`
+		args = append(args, "%"+likeEscape(f.Query)+"%")
+	}
 	return w, args
+}
+
+// Summary adds up the broadcasts a filter selects: how many there are and
+// how their recipients ended up.
+type Summary struct {
+	Broadcasts int
+	Sent       int // recipients who got the message
+	NotSent    int // failed or unknown
+}
+
+// Summarize counts the broadcasts a filter selects (Limit and Offset are ignored).
+func (s *Service) Summarize(ctx context.Context, f ListFilter) (Summary, error) {
+	w, args := f.where()
+	var sum Summary
+	err := s.DB.QueryRowContext(ctx, `SELECT COUNT(DISTINCT broadcasts.id),
+		COALESCE(SUM(r.status = 'sent'), 0), COALESCE(SUM(r.status IN ('failed','unknown')), 0)
+		FROM broadcasts LEFT JOIN broadcast_recipients r ON r.broadcast_id = broadcasts.id`+w, args...).
+		Scan(&sum.Broadcasts, &sum.Sent, &sum.NotSent)
+	return sum, err
+}
+
+// HistoryGroups lists the groups that have been written to, in alphabetical order.
+func (s *Service) HistoryGroups(ctx context.Context) ([]string, error) {
+	rows, err := s.DB.QueryContext(ctx, "SELECT DISTINCT audience_arg FROM broadcasts WHERE audience_kind = 'group' ORDER BY audience_arg")
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []string
+	for rows.Next() {
+		var g string
+		if err := rows.Scan(&g); err != nil {
+			return nil, err
+		}
+		out = append(out, g)
+	}
+	return out, rows.Err()
+}
+
+// Authors lists the staff who have created a broadcast, in alphabetical order.
+func (s *Service) Authors(ctx context.Context) ([]string, error) {
+	rows, err := s.DB.QueryContext(ctx, "SELECT DISTINCT created_by FROM broadcasts ORDER BY created_by")
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []string
+	for rows.Next() {
+		var a string
+		if err := rows.Scan(&a); err != nil {
+			return nil, err
+		}
+		out = append(out, a)
+	}
+	return out, rows.Err()
 }
 
 // List returns the page of the history, newest first, and the number of

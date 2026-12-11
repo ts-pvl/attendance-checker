@@ -163,12 +163,12 @@ func TestBroadcastTabAccess(t *testing.T) {
 	if !strings.Contains(w.body(w.admin, "/admin/broadcasts"), "/admin/broadcasts/new") {
 		t.Error("admin has no New button")
 	}
-	for _, path := range []string{"/admin/broadcasts/new", "/admin/broadcasts/students?q=a", "/admin/broadcasts/1/retry"} {
+	for _, path := range []string{"/admin/broadcasts/new", "/admin/broadcasts/1/retry"} {
 		if r := w.get(w.teach, path); r.Code != 403 {
 			t.Errorf("teacher GET %s: %d", path, r.Code)
 		}
 	}
-	for _, path := range []string{"/admin/broadcasts/preview", "/admin/broadcasts/confirm", "/admin/broadcasts/enable", "/admin/broadcasts/delete-all", "/admin/broadcasts/1/cancel", "/admin/broadcasts/1/delete"} {
+	for _, path := range []string{"/admin/broadcasts/preview", "/admin/broadcasts/confirm", "/admin/broadcasts/enable", "/admin/broadcasts/delete-all", "/admin/broadcasts/1/cancel", "/admin/broadcasts/1/delete", "/admin/broadcasts/groups/save", "/admin/broadcasts/groups/delete?id=1"} {
 		if r := w.post(w.teach, w.tcsrf, path, activeForm("x")); r.Code != 403 {
 			t.Errorf("teacher POST %s: %d", path, r.Code)
 		}
@@ -202,7 +202,10 @@ func TestBroadcastFlow(t *testing.T) {
 	w := newBroadcastWorld(t)
 	form := w.body(w.admin, "/admin/broadcasts/new")
 	// Alice, Bob and Carol have not left and have Telegram; Erin left.
-	for _, want := range []string{"Students (3)", "Leavers (1)", "Everyone (students and leavers) (4)", `name="text"`, "A (3)", "B (1)"} {
+	for _, want := range []string{
+		`Students</span><span class="count">3</span>`, `Leavers</span><span class="count">1</span>`,
+		`Everyone (students and leavers)</span><span class="count">4</span>`, `name="text"`, `data-max="4096"`, "A (3)", "B (1)",
+	} {
 		if !strings.Contains(form, want) {
 			t.Errorf("form lacks %q", want)
 		}
@@ -306,7 +309,10 @@ func TestBroadcastPreviewRefusals(t *testing.T) {
 		{"javascript link", activeForm("[x](javascript:alert(1))"), "The address of the link at character 1 is not valid"},
 		{"empty", activeForm("  "), "Write a message."},
 		{"too long", activeForm(strings.Repeat("a", 4097)), "longer than 4096 characters"},
-		{"nobody: Dave has no Telegram", url.Values{"format": {"plain"}, "text": {"x"}, "aud": {"student"}, "student": {"4"}}, "Nobody to send to"},
+		{"nobody: Dave has no Telegram", url.Values{"format": {"plain"}, "text": {"x"}, "aud": {"picked"}, "ids": {"4"}}, "Nobody to send to"},
+		{"nobody chosen", url.Values{"format": {"plain"}, "text": {"x"}, "aud": {"picked"}}, "Choose who gets the message."},
+		{"a list that is not a list", url.Values{"format": {"plain"}, "text": {"x"}, "aud": {"picked"}, "ids": {"1,'; DROP TABLE students;--"}}, "Choose who gets the message."},
+		{"a group that is not there", url.Values{"format": {"plain"}, "text": {"x"}, "aud": {"custom"}, "cgroup": {"99"}}, "That group no longer exists."},
 		{"group missing", url.Values{"format": {"plain"}, "text": {"x"}, "aud": {"group"}}, "Choose who gets the message."},
 	}
 	for _, c := range cases {
@@ -377,39 +383,31 @@ func TestBroadcastAudienceChangedAfterPreview(t *testing.T) {
 	}
 }
 
-func TestBroadcastAudiencesAndStudentSearch(t *testing.T) {
+func TestBroadcastAudiences(t *testing.T) {
 	w := newBroadcastWorld(t)
-	// Group A has Alice, Bob and Erin (who left): 3. One student: Carol.
+	// Group A has Alice, Bob and Erin (who left): 3. Chosen by hand: Carol alone, or Alice and Bob with Dave (no Telegram).
 	for form, people := range map[string]string{
-		"group A": "3", "left": "1", "all": "4", "student 3": "1",
+		"group A": "3", "left": "1", "all": "4", "one chosen": "1", "three chosen": "2",
 	} {
 		f := url.Values{"format": {"plain"}, "text": {"x"}}
 		switch form {
 		case "group A":
 			f.Set("aud", "group")
 			f.Set("group", "A")
-		case "student 3":
-			f.Set("aud", "student")
-			f.Set("student", "3")
+		case "one chosen":
+			f.Set("aud", "picked")
+			f.Set("ids", "3")
+		case "three chosen":
+			f.Set("aud", "picked")
+			f.Set("ids", "1")
+			f.Add("ids", "2")
+			f.Add("ids", "4")
 		default:
 			f.Set("aud", form)
 		}
 		if page := w.preview(f); !strings.Contains(page, "Send to "+people+" people") {
 			t.Errorf("%s: want %s people", form, people)
 		}
-	}
-	// The picked student stays ticked on the page.
-	page := w.preview(url.Values{"format": {"plain"}, "text": {"x"}, "aud": {"student"}, "student": {"3"}})
-	if !strings.Contains(page, `value="3" checked`) || !strings.Contains(page, "Carol") {
-		t.Error("the chosen student is not shown")
-	}
-	// Search: only students with Telegram, by part of the name.
-	b := w.body(w.admin, "/admin/broadcasts/students?q=ali")
-	if !strings.Contains(b, "Alice") || strings.Contains(b, "Bob") || strings.Contains(b, "<html") {
-		t.Errorf("search: %s", b)
-	}
-	if b := w.body(w.admin, "/admin/broadcasts/students?q=dave"); strings.Contains(b, "Dave") || !strings.Contains(b, "Type a name") {
-		t.Errorf("student without Telegram: %s", b)
 	}
 }
 
@@ -535,8 +533,11 @@ func TestBroadcastHistoryPagesAndPeriod(t *testing.T) {
 	if got := rows("/admin/broadcasts?from=2026-02-01&to=2026-02-28"); len(got) != 0 {
 		t.Errorf("empty period: %d rows", len(got))
 	}
-	if b := w.body(w.admin, "/admin/broadcasts?from=2026-02-01&to=2026-02-28"); !strings.Contains(b, "No broadcasts in this period.") {
+	if b := w.body(w.admin, "/admin/broadcasts?from=2026-02-01&to=2026-02-28"); !strings.Contains(b, "No broadcasts match these filters.") {
 		t.Error("no empty message")
+	}
+	if b := w.body(w.admin, "/admin/broadcasts?from=2026-03-10&to=2026-03-10"); strings.Contains(b, "No broadcasts match") {
+		t.Error("an empty message although there are broadcasts")
 	}
 }
 
@@ -570,7 +571,7 @@ func TestBroadcastPagesHaveNoInlineScriptOrStyle(t *testing.T) {
 	w.send(activeForm("x"))
 	w.work()
 	inline := regexp.MustCompile(`(?i)<script(\s[^>]*)?>|\sstyle=|\son[a-z]+=`)
-	for _, path := range []string{"/admin/broadcasts", "/admin/broadcasts/new", "/admin/broadcasts/1", "/admin/broadcasts/1/progress", "/admin/broadcasts/students?q=a"} {
+	for _, path := range []string{"/admin/broadcasts", "/admin/broadcasts/new", "/admin/broadcasts/1", "/admin/broadcasts/1/progress"} {
 		b := w.body(w.admin, path)
 		for _, m := range inline.FindAllString(b, -1) {
 			if !strings.Contains(m, "src=") {
@@ -600,7 +601,7 @@ func TestBroadcastPagesInRussian(t *testing.T) {
 	raw := regexp.MustCompile(`\b(bc|nav)\.[a-z_]+(\.[a-z_]+)*\b`)
 	for _, path := range []string{
 		"/admin/broadcasts", "/admin/broadcasts/new", "/admin/broadcasts/1", "/admin/broadcasts/2", "/admin/broadcasts/1/progress",
-		"/admin/broadcasts/1/retry", "/admin/broadcasts/students?q=al",
+		"/admin/broadcasts/1/retry",
 	} {
 		b := w.body(w.admin, path)
 		if m := raw.FindString(b); m != "" {
@@ -619,5 +620,387 @@ func TestBroadcastPagesInRussian(t *testing.T) {
 	page := w.preview(url.Values{"format": {"markdown"}, "text": {"a **b"}, "aud": {"active"}})
 	if !strings.Contains(page, "не закрыта") {
 		t.Error("the markup error is not in Russian")
+	}
+}
+
+// Three broadcasts, all waiting in the queue:
+//
+//	id  by     text   audience
+//	1   boss   alpha  group A (Alice, Bob)
+//	2   teach  beta   group B (Carol)
+//	3   boss   gamma  students (Alice, Bob, Carol)
+func TestBroadcastHistoryFilters(t *testing.T) {
+	w := newBroadcastWorld(t)
+	ctx := context.Background()
+	for i, c := range []struct {
+		by, text string
+		aud      broadcast.Audience
+	}{
+		{"boss", "alpha", broadcast.Audience{Kind: broadcast.KindGroup, Arg: "A"}},
+		{"teach", "beta", broadcast.Audience{Kind: broadcast.KindGroup, Arg: "B"}},
+		{"boss", "gamma", broadcast.Audience{Kind: broadcast.KindActive}},
+	} {
+		in := broadcast.Input{Format: broadcast.Plain, Text: c.text, Audience: c.aud}
+		p, _ := w.s.Broadcast.Plan(ctx, w.s.DB, in)
+		if _, err := w.s.Broadcast.Create(ctx, broadcast.CreateInput{Input: in, ConfirmKey: fmt.Sprint("k", i), ExpectHash: p.Hash, Actor: c.by}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	ids := func(path string) string {
+		b := w.body(w.admin, path)
+		var out []string
+		for _, m := range regexp.MustCompile(`<a href="/admin/broadcasts/(\d+)">\d+</a></td>`).FindAllStringSubmatch(b, -1) {
+			out = append(out, m[1])
+		}
+		return strings.Join(out, ",")
+	}
+	for path, want := range map[string]string{
+		"/admin/broadcasts":                    "3,2,1",
+		"/admin/broadcasts?group=A":            "1",
+		"/admin/broadcasts?group=B":            "2",
+		"/admin/broadcasts?kind=active":        "3",
+		"/admin/broadcasts?kind=group":         "2,1",
+		"/admin/broadcasts?by=teach":           "2",
+		"/admin/broadcasts?q=GAM":              "3",
+		"/admin/broadcasts?status=active":      "3,2,1", // all three are waiting
+		"/admin/broadcasts?status=sent":        "",
+		"/admin/broadcasts?by=boss&kind=group": "1",
+		"/admin/broadcasts?status=nonsense":    "3,2,1", // an unknown choice filters nothing
+		"/admin/broadcasts?kind=nonsense":      "3,2,1",
+	} {
+		if got := ids(path); got != want {
+			t.Errorf("%s: rows %q, want %q", path, got, want)
+		}
+	}
+	// Text that looks like SQL is only text.
+	if r := w.get(w.admin, "/admin/broadcasts?q=%27%3B+DROP+TABLE+broadcasts%3B--&group=%27&by=%27"); r.Code != 200 {
+		t.Errorf("hostile filter: %d", r.Code)
+	}
+	if n := w.count("SELECT COUNT(*) FROM broadcasts"); n != 3 {
+		t.Fatalf("%d broadcasts left", n)
+	}
+	page := w.body(w.admin, "/admin/broadcasts")
+	for _, want := range []string{`<option value="A"`, `<option value="B"`, `name="by"`, "Today", "7 days", "30 days", "All time"} {
+		if !strings.Contains(page, want) {
+			t.Errorf("page lacks %q", want)
+		}
+	}
+	if strings.Contains(page, ">Reset<") {
+		t.Error("a reset button with no filter")
+	}
+	if b := w.body(w.admin, "/admin/broadcasts?group=A"); !strings.Contains(b, ">Reset<") || !strings.Contains(b, `<option value="A" selected>`) {
+		t.Error("the chosen filter is not shown")
+	}
+	// Nothing was sent yet, so the delivery rate is a dash, not 0%.
+	if !strings.Contains(page, "<b>—</b>") {
+		t.Error("no dash for the delivery rate")
+	}
+}
+
+func TestSnippet(t *testing.T) {
+	long := strings.Repeat("ab ", 60)
+	for _, c := range []struct {
+		format broadcast.Format
+		in     string
+		want   string
+	}{
+		{broadcast.Markdown, "Hi **all**, see [here](https://example.com/a)!", "Hi all, see here!"},
+		{broadcast.Markdown, "a\n\n  b  *c* ~~d~~ `e` __f__", "a b c d e f"},
+		{broadcast.Plain, "2 * 3 = 6 and **this stays**", "2 * 3 = 6 and **this stays**"}, // plain text is not markup
+		{broadcast.Plain, long, strings.TrimSpace(long)[:90] + "…"},
+		{broadcast.Plain, "Привет, мир", "Привет, мир"},
+	} {
+		if got := snippet(c.format, c.in); got != c.want {
+			t.Errorf("snippet(%q) = %q, want %q", c.in, got, c.want)
+		}
+	}
+	if got := snippet(broadcast.Plain, strings.Repeat("я", 200)); len([]rune(got)) != 91 {
+		t.Errorf("a long Russian text is cut at %d characters, want 90 and a dot", len([]rune(got))-1)
+	}
+}
+
+// ---- lists of chosen people and saved groups ----
+// The world: Alice (1), Bob (2) and Erin (5, left) are in group A; Carol (3)
+// and Dave (4) in group B. Everyone has Telegram but Dave.
+
+func (w *bcWorld) groupForm(extra url.Values) url.Values {
+	f := url.Values{"format": {"markdown"}, "text": {"Draft text"}, "aud": {"picked"}}
+	for k, v := range extra {
+		f[k] = v
+	}
+	return f
+}
+
+func (w *bcWorld) save(f url.Values) string {
+	w.t.Helper()
+	r := w.post(w.admin, w.csrf, "/admin/broadcasts/groups/save", f)
+	if r.Code != 200 {
+		w.t.Fatalf("save group: %d", r.Code)
+	}
+	return r.Body.String()
+}
+
+func TestBroadcastPicker(t *testing.T) {
+	w := newBroadcastWorld(t)
+	page := w.body(w.admin, "/admin/broadcasts/new")
+	// Everyone is in the list; Dave cannot be ticked, and says why; Erin is marked as having left.
+	for _, want := range []string{
+		`data-picker`, `name="ids" value="1"`, `name="ids" value="3"`, `Carol`,
+		`data-pk-group="A" aria-pressed="false">A <span>3</span>`, `data-pk-group="B" aria-pressed="false">B <span>1</span>`, // who can be written to, per group
+		`no Telegram`, `data-left`,
+		`never appears among your groups`, // what "not saved" means
+		`no saved groups yet`,
+	} {
+		if !strings.Contains(page, want) {
+			t.Errorf("the page lacks %q", want)
+		}
+	}
+	if !regexp.MustCompile(`name="ids" value="4"\s+disabled`).MatchString(page) {
+		t.Error("Dave, with no Telegram, can be ticked")
+	}
+	if !regexp.MustCompile(`name="ids" value="5"\s*>`).MatchString(page) {
+		t.Error("Erin, who has left but has Telegram, cannot be ticked")
+	}
+	if strings.Contains(page, `name="ids" value="1" checked`) {
+		t.Error("someone is ticked on a new form")
+	}
+	// The old one-student search is gone.
+	if r := w.get(w.admin, "/admin/broadcasts/students?q=a"); r.Code != 404 {
+		t.Errorf("the old search answers: %d", r.Code)
+	}
+
+	// The preview keeps the ticks, says who cannot be reached and carries the list to the confirmation.
+	f := w.groupForm(url.Values{"ids": {"1", "2", "4"}})
+	pv := w.preview(f)
+	for _, want := range []string{
+		"Send to 2 people", "2 people will receive this message: Chosen by hand: 3.",
+		"1 of the chosen people have no Telegram linked and will not get it.",
+		`name="ids" value="1" checked`, `name="ids" value="2" checked`, `name="ids" value="1,2,4"`,
+		`>Draft text</textarea>`,
+	} {
+		if !strings.Contains(pv, want) {
+			t.Errorf("preview lacks %q", want)
+		}
+	}
+	if strings.Contains(pv, `name="ids" value="3" checked`) {
+		t.Error("Carol is ticked")
+	}
+}
+
+// A list made for one broadcast: in the history, never in the groups.
+func TestBroadcastAnonymousList(t *testing.T) {
+	w := newBroadcastWorld(t)
+	f := w.groupForm(url.Values{"ids": {"1", "3"}})
+	r := w.send(f)
+	if r.Code != http.StatusSeeOther || r.Header().Get("Location") != "/admin/broadcasts/1" {
+		t.Fatalf("confirm: %d %s", r.Code, r.Header().Get("Location"))
+	}
+	w.work()
+	if n := w.count("SELECT COUNT(*) FROM broadcast_groups"); n != 0 {
+		t.Fatalf("%d groups were made", n)
+	}
+	// The history says who it was for, and the card lists the people.
+	if hist := w.body(w.admin, "/admin/broadcasts"); !strings.Contains(hist, "Chosen by hand: 2") {
+		t.Error("the history does not describe the list")
+	}
+	card := w.body(w.admin, "/admin/broadcasts/1")
+	for _, want := range []string{"Chosen by hand: 2", "Alice", "Carol"} {
+		if !strings.Contains(card, want) {
+			t.Errorf("card lacks %q", want)
+		}
+	}
+	if strings.Contains(card, "Bob") {
+		t.Error("Bob is on the card")
+	}
+	// It is not among the groups of the form or of the filters.
+	if form := w.body(w.admin, "/admin/broadcasts/new"); strings.Contains(form, "Chosen by hand: 2") || !strings.Contains(form, "no saved groups yet") {
+		t.Error("the list appears among the groups")
+	}
+	for path, want := range map[string]int{"/admin/broadcasts?kind=picked": 1, "/admin/broadcasts?kind=custom": 0} {
+		got := len(regexp.MustCompile(`<a href="/admin/broadcasts/\d+">\d+</a></td>`).FindAllString(w.body(w.admin, path), -1))
+		if got != want {
+			t.Errorf("%s: %d rows, want %d", path, got, want)
+		}
+	}
+	// The journal has the size, not the people.
+	var details string
+	w.s.DB.QueryRow("SELECT details FROM audit_log WHERE action = 'broadcast.create'").Scan(&details)
+	if details != "audience picked, 2 recipients" {
+		t.Errorf("journal: %q", details)
+	}
+}
+
+func TestBroadcastGroupLifecycle(t *testing.T) {
+	w := newBroadcastWorld(t)
+
+	// Save: the form comes back with the message as typed and the new group chosen. Nothing is sent.
+	page := w.save(w.groupForm(url.Values{"ids": {"1", "3", "4"}, "gname": {"  Retake "}}))
+	for _, want := range []string{
+		"Group “Retake” saved: 3 people.", `>Draft text</textarea>`,
+		`value="custom" checked`, `<option value="1" selected>Retake (2)</option>`, // 2 of the 3 can be written to
+		`/admin/broadcasts/new?edit=1`,
+	} {
+		if !strings.Contains(page, want) {
+			t.Errorf("after saving the page lacks %q", want)
+		}
+	}
+	if w.count("SELECT COUNT(*) FROM broadcasts") != 0 {
+		t.Fatal("saving a group sent something")
+	}
+	var members int
+	w.s.DB.QueryRow("SELECT COUNT(*) FROM broadcast_group_members WHERE group_id = 1").Scan(&members)
+	if members != 3 {
+		t.Errorf("%d members", members)
+	}
+
+	// Send to it.
+	pv := w.preview(url.Values{"format": {"plain"}, "text": {"x"}, "aud": {"custom"}, "cgroup": {"1"}})
+	for _, want := range []string{"Send to 2 people", "Group “Retake”", "1 of the chosen people have no Telegram"} {
+		if !strings.Contains(pv, want) {
+			t.Errorf("preview of the group lacks %q", want)
+		}
+	}
+	if r := w.send(url.Values{"format": {"plain"}, "text": {"x"}, "aud": {"custom"}, "cgroup": {"1"}}); r.Code != http.StatusSeeOther {
+		t.Fatalf("send to the group: %d", r.Code)
+	}
+	w.work()
+	for path, want := range map[string]int{"/admin/broadcasts?kind=custom": 1, "/admin/broadcasts?cg=1": 1, "/admin/broadcasts?cg=2": 0, "/admin/broadcasts?kind=picked": 0} {
+		got := len(regexp.MustCompile(`<a href="/admin/broadcasts/\d+">\d+</a></td>`).FindAllString(w.body(w.admin, path), -1))
+		if got != want {
+			t.Errorf("%s: %d rows, want %d", path, got, want)
+		}
+	}
+	if hist := w.body(w.admin, "/admin/broadcasts"); !strings.Contains(hist, "Group “Retake”") || !strings.Contains(hist, `<option value="1" `) {
+		t.Error("the history does not show the group or offer it as a filter")
+	}
+
+	// Change it: the picker opens with the group's people ticked and its name filled in.
+	edit := w.body(w.admin, "/admin/broadcasts/new?edit=1")
+	for _, want := range []string{
+		`value="picked" checked`, `name="ids" value="1" checked`, `name="ids" value="3" checked`, `value="Retake"`,
+		`name="gid" value="1"`, `data-pk-save-new hidden`,
+	} {
+		if !strings.Contains(edit, want) {
+			t.Errorf("the edit page lacks %q", want)
+		}
+	}
+	if strings.Contains(edit, `data-pk-save-upd hidden`) || strings.Contains(edit, `name="ids" value="2" checked`) {
+		t.Error("the edit page is wrong: the update button is hidden or Bob is ticked")
+	}
+	// A link to a group that is not there is an ordinary empty form.
+	if b := w.body(w.admin, "/admin/broadcasts/new?edit=99"); !strings.Contains(b, `name="gid" value=""`) {
+		t.Error("editing an unknown group did not give a new form")
+	}
+	page = w.save(w.groupForm(url.Values{"ids": {"1", "2", "3"}, "gname": {"Retake 2"}, "gid": {"1"}}))
+	if !strings.Contains(page, "Group “Retake 2” saved: 3 people.") || !strings.Contains(page, "Retake 2 (3)") {
+		t.Error("the change is not shown")
+	}
+	// The history keeps the name the group had.
+	if card := w.body(w.admin, "/admin/broadcasts/1"); !strings.Contains(card, "Group “Retake”") || strings.Contains(card, "Retake 2") {
+		t.Error("renaming the group rewrote the history")
+	}
+
+	// Delete it from the form: the message stays, the history keeps the name, the group is gone.
+	r := w.post(w.admin, w.csrf, "/admin/broadcasts/groups/delete?id=1", w.groupForm(url.Values{"text": {"keep me"}, "gid": {"1"}}))
+	if r.Code != 200 || !strings.Contains(r.Body.String(), "Group deleted.") || !strings.Contains(r.Body.String(), ">keep me</textarea>") {
+		t.Fatalf("delete: %d", r.Code)
+	}
+	if n := w.count("SELECT COUNT(*) FROM broadcast_groups"); n != 0 {
+		t.Errorf("%d groups left", n)
+	}
+	if card := w.body(w.admin, "/admin/broadcasts/1"); !strings.Contains(card, "Group “Retake”") {
+		t.Error("deleting the group lost the name in the history")
+	}
+	if hist := w.body(w.admin, "/admin/broadcasts?kind=custom"); !strings.Contains(hist, "/admin/broadcasts/1") {
+		t.Error("a broadcast to a deleted group is not found among the groups")
+	}
+	// Deleting twice says so.
+	r = w.post(w.admin, w.csrf, "/admin/broadcasts/groups/delete?id=1", w.groupForm(nil))
+	if !strings.Contains(r.Body.String(), "That group no longer exists.") {
+		t.Error("no message for a group that is gone")
+	}
+	// The journal has sizes only.
+	var names string
+	w.s.DB.QueryRow("SELECT group_concat(action || ' ' || details, '; ') FROM audit_log WHERE action LIKE 'broadcast.group.%'").Scan(&names)
+	if names != "broadcast.group.create 3 members; broadcast.group.update 3 members; broadcast.group.delete 3 members" {
+		t.Errorf("journal: %q", names)
+	}
+}
+
+func TestBroadcastGroupRefusals(t *testing.T) {
+	w := newBroadcastWorld(t)
+	w.save(w.groupForm(url.Values{"ids": {"1"}, "gname": {"Taken"}}))
+	for _, c := range []struct {
+		name string
+		form url.Values
+		want string
+	}{
+		{"no name", w.groupForm(url.Values{"ids": {"1"}, "gname": {"  "}}), "Enter a name for the group, up to 40 characters."},
+		{"a name that is too long", w.groupForm(url.Values{"ids": {"1"}, "gname": {strings.Repeat("x", 41)}}), "up to 40 characters"},
+		{"nobody", w.groupForm(url.Values{"gname": {"Empty"}}), "Choose at least one person for the group."},
+		{"a name in use, other case", w.groupForm(url.Values{"ids": {"1"}, "gname": {"TAKEN"}}), "A group with this name already exists"},
+		{"the name of a group of the school", w.groupForm(url.Values{"ids": {"1"}, "gname": {"b"}}), "A group with this name already exists"},
+		{"a group that is gone", w.groupForm(url.Values{"ids": {"1"}, "gname": {"Gone"}, "gid": {"99"}}), "That group no longer exists."},
+	} {
+		page := w.save(c.form)
+		if !strings.Contains(page, c.want) {
+			t.Errorf("%s: no %q", c.name, c.want)
+		}
+		// The form stays open on the picker with the message and the ticks as they were.
+		if !strings.Contains(page, `value="picked" checked`) || !strings.Contains(page, ">Draft text</textarea>") {
+			t.Errorf("%s: the form was not kept", c.name)
+		}
+	}
+	if n := w.count("SELECT COUNT(*) FROM broadcast_groups"); n != 1 {
+		t.Errorf("%d groups, want only the first", n)
+	}
+	// A teacher can neither save nor delete.
+	for _, path := range []string{"/admin/broadcasts/groups/save", "/admin/broadcasts/groups/delete?id=1"} {
+		if r := w.post(w.teach, w.tcsrf, path, w.groupForm(url.Values{"ids": {"1"}, "gname": {"T"}})); r.Code != 403 {
+			t.Errorf("teacher POST %s: %d", path, r.Code)
+		}
+	}
+	// And without the page's token nothing is saved.
+	if r := w.post(w.admin, "wrong", "/admin/broadcasts/groups/save", w.groupForm(url.Values{"ids": {"1"}, "gname": {"NoToken"}})); r.Code == 200 {
+		t.Errorf("a save without the token: %d", r.Code)
+	}
+	if n := w.count("SELECT COUNT(*) FROM broadcast_groups"); n != 1 {
+		t.Errorf("%d groups after a refused save", n)
+	}
+}
+
+// A repeat to a list goes to whoever did not get it: a list made by hand as the
+// history kept it, a saved group as it is now, or as the history kept it if it is gone.
+func TestBroadcastRepeatOfLists(t *testing.T) {
+	w := newBroadcastWorld(t)
+	w.tg.fail[1002] = &bot.APIError{Code: 403, Description: "Forbidden: bot was blocked by the user"}
+	w.save(w.groupForm(url.Values{"ids": {"1", "2"}, "gname": {"Pair"}}))
+
+	// By hand: Alice and Bob; Bob blocked the bot.
+	w.send(w.groupForm(url.Values{"ids": {"1", "2"}}))
+	w.work()
+	page := w.body(w.admin, "/admin/broadcasts/1/retry")
+	for _, want := range []string{`value="picked" checked`, `name="ids" value="1,2"`, "Send to 1 people", "1 already received it"} {
+		if !strings.Contains(page, want) {
+			t.Errorf("repeat of a list lacks %q", want)
+		}
+	}
+
+	// A saved group.
+	w.send(url.Values{"format": {"plain"}, "text": {"again"}, "aud": {"custom"}, "cgroup": {"1"}})
+	w.work()
+	page = w.body(w.admin, "/admin/broadcasts/2/retry")
+	for _, want := range []string{`value="custom" checked`, `name="cgroup" value="1"`, "Group “Pair”"} {
+		if !strings.Contains(page, want) {
+			t.Errorf("repeat of a group lacks %q", want)
+		}
+	}
+	// The group is gone: the repeat is for the people the history kept.
+	w.post(w.admin, w.csrf, "/admin/broadcasts/groups/delete?id=1", w.groupForm(nil))
+	page = w.body(w.admin, "/admin/broadcasts/2/retry")
+	for _, want := range []string{`value="picked" checked`, `name="ids" value="1,2"`, "Send to 1 people"} {
+		if !strings.Contains(page, want) {
+			t.Errorf("repeat after the group was deleted lacks %q", want)
+		}
 	}
 }

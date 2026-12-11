@@ -23,18 +23,74 @@
   </div>
 </section>
 
+<div class="bc-kpis">
+  <div class="card bc-kpi"><span>{{t "bc.kpi.broadcasts"}}</span><b>{{.Sum.Broadcasts}}</b></div>
+  <div class="card bc-kpi"><span>{{t "bc.kpi.delivered"}}</span><b>{{.Sum.Sent}}</b></div>
+  <div class="card bc-kpi"><span>{{t "bc.kpi.failed"}}</span><b>{{.Sum.NotSent}}</b></div>
+  <div class="card bc-kpi"><span>{{t "bc.kpi.rate"}}</span><b>{{if ge .Rate 0}}{{.Rate}}%{{else}}—{{end}}</b></div>
+</div>
+
 <section class="card">
-  <form method="get" action="/admin/broadcasts" class="filters">
+  <div class="seg bc-presets" role="group">
+    {{range .Presets}}<a href="{{.URL}}" {{if .Current}}aria-current="true"{{end}}>{{t (print "bc.p." .Key)}}</a>{{end}}
+  </div>
+  <form method="get" action="/admin/broadcasts" class="filters bc-filters" data-autosubmit>
+    <label class="field">{{t "bc.flt.status"}}
+      <select name="status">
+        <option value="">{{t "bc.flt.any_status"}}</option>
+        <option value="sent" {{if eq .Status "sent"}}selected{{end}}>{{t "bc.st.sent"}}</option>
+        <option value="partial" {{if eq .Status "partial"}}selected{{end}}>{{t "bc.st.partial"}}</option>
+        <option value="active" {{if eq .Status "active"}}selected{{end}}>{{t "bc.st_active"}}</option>
+        <option value="cancelled" {{if eq .Status "cancelled"}}selected{{end}}>{{t "bc.st.cancelled"}}</option>
+      </select>
+    </label>
+    <label class="field">{{t "bc.flt.kind"}}
+      <select name="kind">
+        <option value="">{{t "bc.flt.any_kind"}}</option>
+        <option value="active" {{if eq .Kind "active"}}selected{{end}}>{{t "bc.aud.active"}}</option>
+        <option value="left" {{if eq .Kind "left"}}selected{{end}}>{{t "bc.aud.left"}}</option>
+        <option value="all" {{if eq .Kind "all"}}selected{{end}}>{{t "bc.aud.all"}}</option>
+        <option value="group" {{if eq .Kind "group"}}selected{{end}}>{{t "bc.aud.group"}}</option>
+        <option value="picked" {{if eq .Kind "picked"}}selected{{end}}>{{t "bc.aud_flt.picked"}}</option>
+        <option value="custom" {{if eq .Kind "custom"}}selected{{end}}>{{t "bc.aud_flt.custom"}}</option>
+      </select>
+    </label>
+    {{if .Groups}}
+    <label class="field">{{t "bc.flt.group"}}
+      <select name="group">
+        <option value="">{{t "bc.flt.any_group"}}</option>
+        {{range .Groups}}<option value="{{.}}" {{if eq . $.D.Group}}selected{{end}}>{{.}}</option>{{end}}
+      </select>
+    </label>
+    {{end}}
+    {{if .Customs}}
+    <label class="field">{{t "bc.flt.cgroup"}}
+      <select name="cg">
+        <option value="">{{t "bc.flt.any_cgroup"}}</option>
+        {{range .Customs}}<option value="{{.ID}}" {{if eq .ID $.D.Cgroup}}selected{{end}}>{{.Name}}</option>{{end}}
+      </select>
+    </label>
+    {{end}}
+    {{if gt (len .Authors) 1}}
+    <label class="field">{{t "bc.flt.by"}}
+      <select name="by">
+        <option value="">{{t "bc.flt.anyone"}}</option>
+        {{range .Authors}}<option value="{{.}}" {{if eq . $.D.By}}selected{{end}}>{{.}}</option>{{end}}
+      </select>
+    </label>
+    {{end}}
     <label class="field">{{t "bc.since"}} <input type="date" name="from" value="{{.From}}"></label>
     <label class="field">{{t "bc.until"}} <input type="date" name="to" value="{{.To}}"></label>
+    <label class="field grow">{{t "bc.flt.q"}} <input type="search" name="q" value="{{.Q}}" maxlength="100"></label>
     <button class="btn">{{t "bc.show"}}</button>
-    {{if or .From .To}}<a class="btn" href="/admin/broadcasts">{{t "bc.reset"}}</a>{{end}}
+    {{if .Filtered}}<a class="btn" href="/admin/broadcasts">{{t "bc.reset"}}</a>{{end}}
   </form>
+
   {{if .Rows}}
   <div class="table-wrap">
   <table class="list">
     <thead><tr>
-      <th><span class="th">#</span></th><th><span class="th">{{t "c.when"}}</span></th><th><span class="th">{{t "bc.col_audience"}}</span></th>
+      <th><span class="th">#</span></th><th><span class="th">{{t "c.when"}}</span></th><th><span class="th">{{t "bc.col_text"}}</span></th>
       <th><span class="th">{{t "bc.col_status"}}</span></th><th><span class="th">{{t "bc.col_result"}}</span></th><th><span class="th">{{t "bc.col_by"}}</span></th>
     </tr></thead>
     <tbody>
@@ -42,9 +98,17 @@
     <tr>
       <td><a href="/admin/broadcasts/{{.ID}}">{{.ID}}</a></td>
       <td>{{dt .CreatedAt}}</td>
-      <td>{{.Label}}{{if .ParentID}} <span class="muted">· {{t "bc.repeat_of" .ParentID}}</span>{{end}}</td>
+      <td class="wrap bc-text">
+        <a class="bc-snip" href="/admin/broadcasts/{{.ID}}">{{.Snippet}}</a>
+        <span class="muted">{{.Label}}{{if .ParentID}} · {{t "bc.repeat_of" .ParentID}}{{end}}</span>
+      </td>
       <td><span class="pill {{.Pill}}">{{t (print "bc.st." .Status)}}</span>{{if .Position}} <span class="muted">{{t "bc.queue_pos" .Position}}</span>{{end}}</td>
-      <td>{{t "bc.of" .Sent .Total}}{{if add .Failed .Unknown}} <span class="muted">· {{t "bc.count_failed"}}: {{add .Failed .Unknown}}</span>{{end}}</td>
+      <td class="bc-res">
+        <svg class="bc-bar" viewBox="0 0 100 6" preserveAspectRatio="none" role="img" aria-label="{{t "bc.of" .Sent .Total}}">
+          <rect class="bg" width="100" height="6"/><rect class="ok" width="{{.BarSent}}" height="6"/><rect class="bad" x="{{.BarSent}}" width="{{.BarBad}}" height="6"/>
+        </svg>
+        <span>{{t "bc.of" .Sent .Total}}{{if add .Failed .Unknown}} <span class="muted">· {{t "bc.count_failed"}}: {{add .Failed .Unknown}}</span>{{end}}</span>
+      </td>
       <td>{{.CreatedBy}}</td>
     </tr>
     {{end}}
@@ -52,7 +116,7 @@
   </table>
   </div>
   {{template "pager" .Pager}}
-  {{else}}<p class="muted">{{t "bc.none"}}</p>{{end}}
+  {{else}}<p class="muted">{{if .Filtered}}{{t "bc.none_filtered"}}{{else}}{{t "bc.none"}}{{end}}</p>{{end}}
 </section>
 
 {{if and .CanEdit .Rows}}

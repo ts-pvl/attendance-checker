@@ -3,45 +3,143 @@
 <p><a href="/admin/broadcasts">{{t "bc.back"}}</a></p>
 <h1>{{.Title}}</h1>
 {{if .Err}}<p class="flash err" role="alert">{{.Err}}</p>{{end}}
+{{if .Info}}<p class="flash" role="status">{{.Info}}</p>{{end}}
+<p class="sub">{{t "bc.new_sub"}}</p>
 
-<section class="card">
-  <form method="post" action="/admin/broadcasts/preview" class="stack bc-form" data-once data-bc-form>
-    <input type="hidden" name="csrf" value="{{$.Staff.CSRF}}">
-    {{if .Parent}}<input type="hidden" name="parent" value="{{.Parent}}">{{end}}
-    <label>{{t "bc.format"}}
-      <select name="format">
-        <option value="markdown" {{if eq .Format "markdown"}}selected{{end}}>{{t "bc.fmt.markdown"}}</option>
-        <option value="plain" {{if eq .Format "plain"}}selected{{end}}>{{t "bc.fmt.plain"}}</option>
+<form method="post" action="/admin/broadcasts/preview" class="bc-form" data-once data-bc-form autocomplete="off">
+  <input type="hidden" name="csrf" value="{{$.Staff.CSRF}}">
+  {{if .Parent}}<input type="hidden" name="parent" value="{{.Parent}}">{{end}}
+  <input type="hidden" name="gid" value="{{if .Gid}}{{.Gid}}{{end}}" data-gid>
+  <div class="bc-grid">
+    <section class="card">
+      <div class="c-head">
+        <h2>{{t "bc.text"}}</h2>
+        <div class="seg bc-seg" role="radiogroup" aria-label="{{t "bc.format"}}">
+          <label><input type="radio" name="format" value="markdown" {{if eq .Format "markdown"}}checked{{end}}><span>{{t "bc.fmt.markdown"}}</span></label>
+          <label><input type="radio" name="format" value="plain" {{if eq .Format "plain"}}checked{{end}}><span>{{t "bc.fmt.plain"}}</span></label>
+        </div>
+      </div>
+      <div class="bc-tools" role="toolbar" aria-label="{{t "bc.tb"}}" data-bc-tools hidden>
+        <button type="button" data-wrap="**" title="{{t "bc.tb.bold"}}" aria-label="{{t "bc.tb.bold"}}"><b>B</b></button>
+        <button type="button" data-wrap="*" title="{{t "bc.tb.italic"}}" aria-label="{{t "bc.tb.italic"}}"><i>I</i></button>
+        <button type="button" data-wrap="__" title="{{t "bc.tb.underline"}}" aria-label="{{t "bc.tb.underline"}}"><u>U</u></button>
+        <button type="button" data-wrap="~~" title="{{t "bc.tb.strike"}}" aria-label="{{t "bc.tb.strike"}}"><s>S</s></button>
+        <button type="button" data-wrap="`" title="{{t "bc.tb.code"}}" aria-label="{{t "bc.tb.code"}}">&lt;/&gt;</button>
+        <button type="button" data-link title="{{t "bc.tb.link"}}" aria-label="{{t "bc.tb.link"}}">🔗</button>
+        <button type="button" data-list title="{{t "bc.tb.list"}}" aria-label="{{t "bc.tb.list"}}">•</button>
+      </div>
+      <textarea name="text" rows="10" required aria-label="{{t "bc.text"}}" data-bc-text data-max="{{.Max}}">{{.Text}}</textarea>
+      <div class="bc-foot">
+        <details class="bc-help"><summary>{{t "bc.syntax_help"}}</summary><p class="muted">{{t "bc.syntax"}}</p></details>
+        <span class="bc-count" data-bc-count title="{{t "bc.count_label"}}">0 / {{.Max}}</span>
+      </div>
+    </section>
+
+    <section class="card">
+      <h2>{{t "bc.step_to"}}</h2>
+      <fieldset class="bc-aud">
+        <label class="bc-opt"><input type="radio" name="aud" value="active" {{if eq .Kind "active"}}checked{{end}}><span class="bc-opt-t">{{t "bc.aud.active"}}</span><span class="count">{{.Counts.Active}}</span></label>
+        <label class="bc-opt"><input type="radio" name="aud" value="left" {{if eq .Kind "left"}}checked{{end}}><span class="bc-opt-t">{{t "bc.aud.left"}}</span><span class="count">{{.Counts.Left}}</span></label>
+        <label class="bc-opt"><input type="radio" name="aud" value="all" {{if eq .Kind "all"}}checked{{end}}><span class="bc-opt-t">{{t "bc.aud.all"}}</span><span class="count">{{.Counts.All}}</span></label>
+        <label class="bc-opt"><input type="radio" name="aud" value="group" {{if eq .Kind "group"}}checked{{end}}><span class="bc-opt-t">{{t "bc.aud.group"}}</span></label>
+        <div class="bc-sub" data-aud="group" {{if ne .Kind "group"}}hidden{{end}}>
+          <select name="group" aria-label="{{t "c.group"}}">
+            <option value="">{{t "bc.pick_group"}}</option>
+            {{range .Groups}}<option value="{{.Name}}" {{if eq .Name $.D.Group}}selected{{end}}>{{t "bc.aud_n" .Name .Count}}</option>{{end}}
+          </select>
+        </div>
+        <label class="bc-opt"><input type="radio" name="aud" value="custom" {{if eq .Kind "custom"}}checked{{end}}><span class="bc-opt-t">{{t "bc.aud.custom"}}</span><span class="count">{{len .Customs}}</span></label>
+        <label class="bc-opt"><input type="radio" name="aud" value="picked" {{if eq .Kind "picked"}}checked{{end}}><span class="bc-opt-t">{{t "bc.aud.picked"}}</span><span class="count" data-pk-badge>{{.PickedN}}</span></label>
+      </fieldset>
+    </section>
+  </div>
+
+  {{/* A saved group: choose one, see who is in it, change it. */}}
+  <section class="card bc-wide-card" data-aud="custom" {{if ne .Kind "custom"}}hidden{{end}}>
+    <div class="c-head"><h2>{{t "bc.aud.custom"}}</h2></div>
+    {{if .Customs}}
+    <label class="field bc-field">{{t "bc.grp.pick"}}
+      <select name="cgroup" data-custom-select>
+        <option value="">{{t "bc.grp.pick"}}</option>
+        {{range .Customs}}<option value="{{.ID}}" {{if .Selected}}selected{{end}}>{{t "bc.grp.option" .Name .Reachable}}</option>{{end}}
       </select>
     </label>
-    <label class="bc-wide">{{t "bc.text"}}
-      <textarea name="text" rows="9" required>{{.Text}}</textarea>
-    </label>
-    <p class="muted hint">{{t "bc.syntax"}}</p>
+    {{range .Customs}}
+    <details class="bc-members" data-members-of="{{.ID}}" {{if .Selected}}open{{end}}>
+      <summary>{{.Name}} · {{t "bc.grp.members" (len .Names)}}</summary>
+      <ul class="bc-tags">{{range .Names}}<li>{{.}}</li>{{end}}</ul>
+      <p><a class="btn small" href="/admin/broadcasts/new?edit={{.ID}}" data-edit data-gid="{{.ID}}" data-name="{{.Name}}" data-ids="{{.IDs}}">{{t "bc.grp.change"}}</a></p>
+    </details>
+    {{end}}
+    {{else}}<p class="muted">{{t "bc.grp.none"}}</p>{{end}}
+  </section>
 
-    <fieldset class="bc-aud">
-      <legend>{{t "bc.aud"}}</legend>
-      <label class="bc-opt"><input type="radio" name="aud" value="active" {{if eq .Kind "active"}}checked{{end}}> {{t "bc.aud_n" (t "bc.aud.active") .Counts.Active}}</label>
-      <label class="bc-opt"><input type="radio" name="aud" value="left" {{if eq .Kind "left"}}checked{{end}}> {{t "bc.aud_n" (t "bc.aud.left") .Counts.Left}}</label>
-      <label class="bc-opt"><input type="radio" name="aud" value="all" {{if eq .Kind "all"}}checked{{end}}> {{t "bc.aud_n" (t "bc.aud.all") .Counts.All}}</label>
-      <label class="bc-opt"><input type="radio" name="aud" value="group" {{if eq .Kind "group"}}checked{{end}}> {{t "bc.aud.group"}}</label>
-      <div class="bc-sub" data-aud="group" {{if ne .Kind "group"}}hidden{{end}}>
-        <select name="group" aria-label="{{t "c.group"}}">
-          <option value="">{{t "bc.pick_group"}}</option>
-          {{range .Groups}}<option value="{{.Name}}" {{if eq .Name $.D.Group}}selected{{end}}>{{t "bc.aud_n" .Name .Count}}</option>{{end}}
-        </select>
+  {{/* People chosen by hand: the list works without scripts; the scripts add search, filters and the tray of chosen names. */}}
+  <section class="card bc-wide-card" data-aud="picked" {{if ne .Kind "picked"}}hidden{{end}}>
+    <div class="c-head">
+      <h2>{{t "bc.pk.title"}}</h2>
+      <span class="muted" data-pk-shown></span>
+    </div>
+    <div class="bc-pk" data-picker data-t-remove="{{t "bc.pk.remove" "%s"}}" data-t-shown="{{t "bc.pk.shown" "%s"}}">
+      <div class="bc-pk-tools">
+        <input type="search" data-pk-search placeholder="{{t "bc.pk.search"}}" aria-label="{{t "bc.pk.search"}}" autocomplete="off">
+        <div class="bc-chips" role="group" aria-label="{{t "bc.pk.groups"}}">
+          {{range .Pick}}{{if .Name}}<button type="button" class="bc-chip" data-pk-group="{{.Name}}" aria-pressed="false">{{.Name}} <span>{{.Total}}</span></button>{{end}}{{end}}
+        </div>
+        <label class="bc-switch"><input type="checkbox" data-pk-left> {{t "bc.pk.show_left"}}</label>
+        <div class="bc-pk-actions">
+          <button type="button" class="btn small" data-pk-all>{{t "bc.pk.select_shown"}}</button>
+          <button type="button" class="btn small" data-pk-none>{{t "bc.pk.clear"}}</button>
+        </div>
       </div>
-      <label class="bc-opt"><input type="radio" name="aud" value="student" {{if eq .Kind "student"}}checked{{end}}> {{t "bc.aud.student"}}</label>
-      <div class="bc-sub" data-aud="student" {{if ne .Kind "student"}}hidden{{end}}>
-        <input type="search" name="q" placeholder="{{t "bc.search"}}" autocomplete="off"
-               hx-get="/admin/broadcasts/students" hx-trigger="input changed delay:300ms, search" hx-target="#bc-students" hx-swap="innerHTML">
-        <div id="bc-students" class="bc-students">{{template "students" .Selected}}</div>
+      <div class="bc-pk-cols">
+        <div class="bc-pk-list" data-pk-list>
+          {{range .Pick}}
+          <div class="bc-pk-group" data-pk-section data-group="{{.Name}}">
+            <label class="bc-pk-head"><input type="checkbox" data-pk-gall {{if not .Total}}disabled{{end}} aria-label="{{t "bc.pk.group_all" .Name}}"> <b>{{if .Name}}{{.Name}}{{else}}{{t "bc.pk.no_group"}}{{end}}</b> <span class="count" data-pk-gcount>{{.Checked}}/{{.Total}}</span></label>
+            {{range .People}}
+            <label class="bc-person{{if not .Telegram}} off{{end}}" data-q="{{.Q}}" data-name="{{.Name}}" data-group="{{.Group}}"{{if .Archived}} data-left{{end}}>
+              <input type="checkbox" name="ids" value="{{.ID}}" {{if .Checked}}checked{{end}} {{if not .Telegram}}disabled{{end}}>
+              <span class="bc-pname">{{.Name}}</span>
+              {{if .Archived}}<span class="pill">{{t "bc.pk.left"}}</span>{{end}}
+              {{if not .Telegram}}<span class="pill warn">{{t "bc.pk.no_tg"}}</span>{{end}}
+            </label>
+            {{end}}
+          </div>
+          {{else}}<p class="muted">{{t "bc.pk.nothing"}}</p>{{end}}
+          <p class="muted bc-pk-none" data-pk-nothing hidden>{{t "bc.pk.nothing"}}</p>
+        </div>
+        <aside class="bc-pk-tray" aria-live="polite">
+          <h3>{{t "bc.pk.selected"}}: <b data-pk-count>{{.PickedN}}</b></h3>
+          <p class="muted" data-pk-empty>{{t "bc.pk.nobody"}}</p>
+          <ul class="bc-tags" data-pk-tags></ul>
+        </aside>
       </div>
-      <p class="muted hint">{{t "bc.only_linked"}}</p>
-    </fieldset>
-    <button class="btn primary">{{t "bc.preview_btn"}}</button>
-  </form>
-</section>
+      <p class="muted hint">{{t "bc.pk.tip"}}</p>
+
+      <div class="bc-save">
+        <h3>{{t "bc.grp.title"}}</h3>
+        <p class="bc-editing" data-pk-editing {{if not .Gid}}hidden{{end}}>
+          {{t "bc.grp.editing"}} <button type="button" class="plain" data-pk-newgroup>{{t "bc.grp.make_new"}}</button>
+        </p>
+        <div class="bc-save-row">
+          <label class="field bc-field">{{t "bc.grp.name"}}
+            <input type="text" name="gname" maxlength="40" value="{{.Gname}}" placeholder="{{t "bc.grp.placeholder"}}" data-gname>
+          </label>
+          <button class="btn" formaction="/admin/broadcasts/groups/save" formnovalidate data-pk-save-new {{if .Gid}}hidden{{end}}>{{t "bc.grp.save"}}</button>
+          <button class="btn" formaction="/admin/broadcasts/groups/save" formnovalidate data-pk-save-upd {{if not .Gid}}hidden{{end}}>{{t "bc.grp.update"}}</button>
+          <button class="btn danger" formaction="/admin/broadcasts/groups/delete?id={{.Gid}}" formnovalidate data-confirm="{{t "bc.grp.delete_q"}}" data-pk-delete {{if not .Gid}}hidden{{end}}>{{t "bc.grp.delete"}}</button>
+        </div>
+        <p class="muted hint">{{t "bc.grp.anon"}}</p>
+      </div>
+    </div>
+  </section>
+
+  <div class="bc-actions">
+    <button class="btn primary" data-bc-submit data-label="{{t "bc.preview_btn"}}">{{t "bc.preview_btn"}}</button>
+    <span class="muted">{{t "bc.preview_hint"}}</span>
+  </div>
+</form>
 
 {{with .Plan}}
 <section class="card bc-plan">
@@ -50,6 +148,7 @@
   <p class="muted">{{t "bc.preview_note"}}</p>
   <div class="bc-preview">{{.Preview}}</div>
   <p>{{t "bc.will_get" .Count .Label}}</p>
+  {{if .Unreachable}}<p class="muted">{{t "bc.unreachable" .Unreachable}}</p>{{end}}
   {{if .Excluded}}<p class="muted">{{t "bc.left_out" .Excluded}}</p>{{end}}
   {{with .Breakdown}}<p class="muted">{{t "bc.breakdown" (add .Failed .Blocked) .Blocked .Unknown .Unsent .New}}</p>{{end}}
   {{if .UnknownWarn}}<p class="flash err">{{t "bc.unknown_warn"}}</p>{{end}}
@@ -59,18 +158,12 @@
     {{if $.D.Parent}}<input type="hidden" name="parent" value="{{$.D.Parent}}">{{end}}
     <input type="hidden" name="format" value="{{$.D.Format}}">
     <textarea name="text" hidden>{{$.D.Text}}</textarea>
-    <input type="hidden" name="aud" value="{{$.D.Kind}}"><input type="hidden" name="group" value="{{$.D.Group}}"><input type="hidden" name="student" value="{{$.D.Student}}">
+    <input type="hidden" name="aud" value="{{$.D.Kind}}"><input type="hidden" name="group" value="{{$.D.Group}}">
+    {{if eq $.D.Kind "picked"}}<input type="hidden" name="ids" value="{{$.D.IDs}}">{{end}}
+    {{if eq $.D.Kind "custom"}}<input type="hidden" name="cgroup" value="{{$.D.Cgroup}}">{{end}}
     <button class="btn primary">{{t "bc.confirm_btn" .Count}}</button>
   </form>
 </section>
 {{end}}
 {{end}}
-{{end}}
-
-{{/* The student picker: the results of a search, or the one already chosen. */}}
-{{define "students_block"}}{{template "students" .D}}{{end}}
-{{define "students"}}
-{{if .}}{{range .}}
-<label class="bc-student"><input type="radio" name="student" value="{{.StudentID}}" {{if .Chosen}}checked{{end}}> {{.Name}} <span class="muted">{{.Group}}</span></label>
-{{end}}{{else}}<p class="muted">{{t "bc.pick_student"}}</p>{{end}}
 {{end}}

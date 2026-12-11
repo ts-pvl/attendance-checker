@@ -9,7 +9,6 @@ import (
 	"strconv"
 	"strings"
 
-	"attendance/internal/core"
 	"attendance/internal/store"
 )
 
@@ -22,7 +21,15 @@ const (
 	KindAll     Kind = "all"     // students and leavers
 	KindActive  Kind = "active"  // students who have not left (not archived)
 	KindLeft    Kind = "left"    // archived students
+
+	// A list of students. It is stored as kind "student" with the ids in the
+	// argument (see Plan), so the table's CHECK never needed to change.
+	KindPicked Kind = "picked" // Arg: student ids, "3,7,12" - a hand-made list, kept in the history only
+	KindCustom Kind = "custom" // Arg: the id of a saved group; its members as they are now
 )
+
+// MaxPicked is the most students one list can hold.
+const MaxPicked = 2000
 
 type Audience struct {
 	Kind Kind
@@ -58,6 +65,18 @@ func Resolve(ctx context.Context, q store.Querier, a Audience) ([]Recipient, err
 			return nil, fmt.Errorf("no group")
 		}
 		where, args = " WHERE s.grp = ?", []any{a.Arg}
+	case KindPicked:
+		ids, err := ParseIDs(a.Arg)
+		if err != nil {
+			return nil, err
+		}
+		where, args = " WHERE s.id IN (?"+strings.Repeat(",?", len(ids)-1)+")", idArgs(ids)
+	case KindCustom:
+		id, err := strconv.ParseInt(a.Arg, 10, 64)
+		if err != nil || id <= 0 {
+			return nil, fmt.Errorf("bad group %q", a.Arg)
+		}
+		where, args = " WHERE s.id IN (SELECT student_id FROM broadcast_group_members WHERE group_id = ?)", []any{id}
 	case KindAll:
 	case KindActive:
 		where = " WHERE s.archived = 0"
@@ -139,43 +158,89 @@ func Counts(ctx context.Context, q store.Querier) (AudienceCounts, error) {
 	return c, err
 }
 
-// SearchStudents finds students who have Telegram by name: every word typed
-// must be part of a word of the name, compared as core.NameWords folds names.
-func SearchStudents(ctx context.Context, q store.Querier, term string, limit int) ([]Recipient, error) {
-	rows, err := q.QueryContext(ctx, recipientSelect+" ORDER BY s.id")
+// ParseIDs reads student ids written with commas, spaces or both
+// ("3, 7,12") into a sorted list without repeats. An empty list is an error.
+func ParseIDs(s string) ([]int64, error) {
+	seen := map[int64]bool{}
+	var out []int64
+	for _, f := range strings.FieldsFunc(s, func(r rune) bool { return r == ',' || r == ' ' || r == '\n' || r == '\t' }) {
+		id, err := strconv.ParseInt(f, 10, 64)
+		if err != nil || id <= 0 {
+			return nil, fmt.Errorf("bad student %q", f)
+		}
+		if !seen[id] {
+			seen[id] = true
+			out = append(out, id)
+		}
+	}
+	if len(out) == 0 {
+		return nil, fmt.Errorf("no students")
+	}
+	if len(out) > MaxPicked {
+		return nil, fmt.Errorf("more than %d students", MaxPicked)
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i] < out[j] })
+	return out, nil
+}
+
+// JoinIDs writes ids the way ParseIDs reads them.
+func JoinIDs(ids []int64) string {
+	parts := make([]string, len(ids))
+	for i, id := range ids {
+		parts[i] = strconv.FormatInt(id, 10)
+	}
+	return strings.Join(parts, ",")
+}
+
+func idArgs(ids []int64) []any {
+	out := make([]any, len(ids))
+	for i, id := range ids {
+		out[i] = id
+	}
+	return out
+}
+
+// Person is one student in the list the picker shows.
+type Person struct {
+	ID       int64
+	Name     string
+	Group    string
+	Archived bool
+	Telegram bool // can be written to
+}
+
+// Directory lists every student for the picker: by group, then by name, with
+// the students who have no group last.
+func Directory(ctx context.Context, q store.Querier) ([]Person, error) {
+	rows, err := q.QueryContext(ctx, `SELECT s.id, s.name, s.grp, s.archived, l.student_id IS NOT NULL
+		FROM students s LEFT JOIN telegram_links l ON l.student_id = s.id`)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	all, err := scanRecipients(rows)
-	if err != nil {
+	var out []Person
+	for rows.Next() {
+		var p Person
+		if err := rows.Scan(&p.ID, &p.Name, &p.Group, &p.Archived, &p.Telegram); err != nil {
+			return nil, err
+		}
+		out = append(out, p)
+	}
+	if err := rows.Err(); err != nil {
 		return nil, err
 	}
-	want := core.NameWords(strings.TrimSpace(term))
-	var out []Recipient
-	for _, r := range all {
-		if matchesWords(core.NameWords(r.Name), want) {
-			out = append(out, r)
-			if limit > 0 && len(out) == limit {
-				break
-			}
+	sort.SliceStable(out, func(i, j int) bool {
+		a, b := out[i], out[j]
+		if (a.Group == "") != (b.Group == "") {
+			return a.Group != ""
 		}
-	}
+		if ga, gb := strings.ToLower(a.Group), strings.ToLower(b.Group); ga != gb {
+			return ga < gb
+		}
+		if na, nb := strings.ToLower(a.Name), strings.ToLower(b.Name); na != nb {
+			return na < nb
+		}
+		return a.ID < b.ID
+	})
 	return out, nil
-}
-
-func matchesWords(name, want []string) bool {
-	for _, w := range want {
-		found := false
-		for _, n := range name {
-			if strings.Contains(n, w) {
-				found = true
-				break
-			}
-		}
-		if !found {
-			return false
-		}
-	}
-	return true
 }

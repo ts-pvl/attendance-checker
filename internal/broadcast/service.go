@@ -151,6 +151,12 @@ type Plan struct {
 	Excluded   int // left out because they already received the original or an earlier repeat
 	ParentID   int64
 	RootID     int64
+
+	// For a list of students (picked by hand, or a saved group):
+	IDs         string // the chosen students, as they are stored in the history
+	GroupID     int64  // the saved group, 0 for a list that was not saved
+	GroupName   string
+	Unreachable int // chosen, but with no Telegram linked, so they get nothing
 }
 
 // Plan renders the text and lists the recipients. For a repeat it leaves out
@@ -165,11 +171,33 @@ func (s *Service) Plan(ctx context.Context, q store.Querier, in Input) (*Plan, e
 	if err != nil {
 		return nil, err
 	}
+	p := &Plan{Rendered: r}
+	chosen := 0 // how many people a list names
+	switch in.Audience.Kind {
+	case KindCustom:
+		gid, err := strconv.ParseInt(in.Audience.Arg, 10, 64)
+		if err != nil || gid <= 0 {
+			return nil, fmt.Errorf("%w: bad group", ErrBadInput)
+		}
+		g, err := loadGroup(ctx, q, gid)
+		if err != nil {
+			return nil, err
+		}
+		p.GroupID, p.GroupName, p.IDs, chosen = g.ID, g.Name, JoinIDs(g.Members), len(g.Members)
+	case KindPicked:
+		ids, err := ParseIDs(in.Audience.Arg)
+		if err != nil {
+			return nil, fmt.Errorf("%w: %v", ErrBadInput, err)
+		}
+		p.IDs, chosen = JoinIDs(ids), len(ids)
+	}
 	rs, err := Resolve(ctx, q, in.Audience)
 	if err != nil {
 		return nil, fmt.Errorf("%w: %v", ErrBadInput, err)
 	}
-	p := &Plan{Rendered: r}
+	if chosen > 0 {
+		p.Unreachable = max(chosen-len(rs), 0)
+	}
 	if in.ParentID != 0 {
 		var root int64
 		err := q.QueryRowContext(ctx, "SELECT root_id FROM broadcasts WHERE id = ?", in.ParentID).Scan(&root)
@@ -255,10 +283,14 @@ func (s *Service) Create(ctx context.Context, in CreateInput) (int64, error) {
 			return &ChangedError{p}
 		}
 		now := store.Ms(s.Now())
+		kind, arg := in.Audience.Kind, in.Audience.Arg
+		if kind == KindPicked || kind == KindCustom {
+			kind, arg = KindStudent, p.IDs // a list of students is stored as "student" with the ids
+		}
 		res, err := tx.ExecContext(ctx, `INSERT INTO broadcasts(created_at, created_by, format, text_src, text_html, audience_kind, audience_arg,
-			status, confirm_key, parent_id, root_id, total) VALUES (?, ?, ?, ?, ?, ?, ?, 'queued', ?, ?, ?, ?)`,
-			now, in.Actor, string(in.Format), in.Text, p.Rendered.HTML, string(in.Audience.Kind), in.Audience.Arg,
-			in.ConfirmKey, nullID(in.ParentID), p.RootID, len(p.Recipients))
+			status, confirm_key, parent_id, root_id, total, group_id, group_name) VALUES (?, ?, ?, ?, ?, ?, ?, 'queued', ?, ?, ?, ?, ?, ?)`,
+			now, in.Actor, string(in.Format), in.Text, p.Rendered.HTML, string(kind), arg,
+			in.ConfirmKey, nullID(in.ParentID), p.RootID, len(p.Recipients), nullID(p.GroupID), p.GroupName)
 		if err != nil {
 			return err
 		}
@@ -276,7 +308,15 @@ func (s *Service) Create(ctx context.Context, in CreateInput) (int64, error) {
 				return err
 			}
 		}
-		action, details := "broadcast.create", fmt.Sprintf("audience %s %s, %d recipients", in.Audience.Kind, in.Audience.Arg, len(p.Recipients))
+		// The journal gets the size of a list, never who is on it.
+		audience := fmt.Sprintf("%s %s", in.Audience.Kind, in.Audience.Arg)
+		if in.Audience.Kind == KindPicked || in.Audience.Kind == KindCustom {
+			audience = string(in.Audience.Kind)
+			if p.GroupID != 0 {
+				audience += fmt.Sprintf(" group:%d", p.GroupID)
+			}
+		}
+		action, details := "broadcast.create", fmt.Sprintf("audience %s, %d recipients", audience, len(p.Recipients))
 		if in.ParentID != 0 {
 			action, details = "broadcast.retry", details+fmt.Sprintf(", repeat of %d, %d left out", in.ParentID, p.Excluded)
 		}
