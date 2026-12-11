@@ -10,6 +10,7 @@
 <link rel="stylesheet" href="/static/dash.css">
 <script src="/static/dash.js" defer></script>
 {{if eq .Page "today"}}<script src="/static/today.js" defer></script>{{end}}
+{{if eq .Page "broadcast_new"}}<script src="/static/broadcast.js" defer></script>{{end}}
 {{if eq .Page "slips"}}<script src="/static/qrcode.js" defer></script><script src="/static/qrsvg.js" defer></script>{{end}}
 <script src="/static/admin.js" defer></script>
 </head>
@@ -26,6 +27,7 @@
     <a href="/admin/anomalies" {{if eq $p "anomalies"}}aria-current="page"{{end}}>{{t "nav.anomalies"}}</a>
     <a href="/admin/help" {{if eq $p "help"}}aria-current="page"{{end}}>{{t "nav.help"}}</a>
     <a href="/admin/platform" {{if eq $p "platform"}}aria-current="page"{{end}}>{{t "nav.platform"}}</a>
+    <a href="/admin/broadcasts" {{if or (eq $p "broadcasts") (eq $p "broadcast") (eq $p "broadcast_new")}}aria-current="page"{{end}}>{{t "nav.broadcasts"}}</a>
     {{if .IsAdmin}}<a href="/admin/journal" {{if eq $p "journal"}}aria-current="page"{{end}}>{{t "nav.audit"}}</a>{{end}}
   </nav>
   {{end}}

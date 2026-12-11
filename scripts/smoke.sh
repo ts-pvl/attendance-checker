@@ -92,7 +92,7 @@ get() { curl -fsS -b "$JAR" "$BASE$1"; }
 
 step "every tab opens"
 for p in /admin/dashboard /admin/today /admin/hours /admin/students /admin/students/1 /admin/students/slips \
-         /admin/anomalies /admin/help /admin/platform /admin/journal; do
+         /admin/anomalies /admin/help /admin/platform /admin/broadcasts /admin/journal; do
   get "$p" > "$DIR/page.html" || fail "GET $p"
   grep -q 'class="tabs"' "$DIR/page.html" || fail "$p has no tabs"
 done
